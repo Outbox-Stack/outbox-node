@@ -8,5 +8,5 @@
     "noEmit": true,
     "types": []
   },
-  "files": ["consumer.cts", "consumer.mts"]
+  "files": ["consumer.cts", "consumer.mts", "whatsapp.mts"]
 }

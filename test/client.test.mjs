@@ -229,3 +229,140 @@ test('verifyWebhook rejects tampering, stale timestamps, wrong secrets and missi
   await reject(verifyWebhook(VECTOR.body, VECTOR.headers, 'whsec_' + btoa('another-secret-another-secret!!'), { now: VECTOR.now }));
   await reject(verifyWebhook(VECTOR.body, { 'webhook-id': 'x' }, VECTOR.secret, { now: VECTOR.now }));
 });
+
+const TEMPLATE = { to: '2348035550101', templateName: 'fee_reminder', language: 'en', optInConfirmed: true, parameters: ['Ngozi'], phoneNumberId: '1490469050811758' };
+
+test('whatsapp.sendTemplate puts a generated key in the body and retries a 503 with the same key', async () => {
+  const calls = [];
+  const mail = client(async (u, init) => {
+    calls.push({ method: init.method, url: u, body: JSON.parse(init.body), keyHeader: init.headers['idempotency-key'] });
+    return calls.length === 1 ? json({ error: 'down' }, 503, { 'retry-after': '0' }) : json({ id: ID, status: 'accepted', providerId: 'wamid.1' }, 202);
+  });
+  assert.deepEqual(await mail.whatsapp.sendTemplate(TEMPLATE), { id: ID, status: 'accepted', providerId: 'wamid.1' });
+  assert.equal(calls.length, 2);
+  const key = calls[0].body.idempotencyKey;
+  assert.match(key, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  for (const c of calls) {
+    assert.equal(c.method, 'POST');
+    assert.equal(c.url, 'https://mail.example.com/v1/whatsapp/messages');
+    assert.deepEqual(c.body, { ...TEMPLATE, idempotencyKey: key });
+    assert.equal(c.keyHeader, undefined);
+  }
+});
+
+test('whatsapp.sendTemplate uses the caller key verbatim and validates its length', async () => {
+  let body;
+  const mail = client(async (_u, init) => { body = JSON.parse(init.body); return json({ id: ID, status: 'accepted' }); });
+  assert.deepEqual(await mail.whatsapp.sendTemplate(TEMPLATE, { idempotencyKey: 'invoice-8231-reminder-1' }), { id: ID, status: 'accepted' });
+  assert.equal(body.idempotencyKey, 'invoice-8231-reminder-1');
+  assert.throws(() => mail.whatsapp.sendTemplate(TEMPLATE, { idempotencyKey: 'short' }), /8–128/);
+  assert.throws(() => mail.whatsapp.sendTemplate(TEMPLATE, { idempotencyKey: 'x'.repeat(129) }), /8–128/);
+});
+
+test('whatsapp.sendReply posts buttons to the replies endpoint', async () => {
+  let request;
+  const mail = client(async (u, init) => { request = { url: u, method: init.method, body: JSON.parse(init.body) }; return json({ id: ID, status: 'accepted', providerId: 'wamid.2' }, 202); });
+  const reply = { to: '2348035550101', text: 'Pick a session', replyTo: 'wamid.in', header: 'Training', buttons: [{ id: 'am', title: 'Morning' }, { id: 'pm', title: 'Evening' }] };
+  assert.deepEqual(await mail.whatsapp.sendReply(reply, { idempotencyKey: 'reply-wamid-in-1' }), { id: ID, status: 'accepted', providerId: 'wamid.2' });
+  assert.deepEqual(request, { url: 'https://mail.example.com/v1/whatsapp/replies', method: 'POST', body: { ...reply, idempotencyKey: 'reply-wamid-in-1' } });
+});
+
+test('whatsapp.listTemplatesPage maps an empty cursor to null and null templates to []', async () => {
+  const urls = [];
+  const mail = client(async (u) => { urls.push(u); return json({ templates: null, nextCursor: '' }); });
+  assert.deepEqual(await mail.whatsapp.listTemplatesPage({ phoneNumberId: '1490469050811758' }), { templates: [], next: null });
+  assert.deepEqual(urls, ['https://mail.example.com/v1/whatsapp/templates?phoneNumberId=1490469050811758']);
+});
+
+test('whatsapp.iterateTemplates walks pages by passing after', async () => {
+  const urls = [];
+  const pages = { '': { templates: [{ id: 't1' }, { id: 't2' }], nextCursor: 'c1' }, c1: { templates: [{ id: 't3' }], nextCursor: '' } };
+  const mail = client(async (u) => { urls.push(u); return json(pages[new URL(u).searchParams.get('after') ?? '']); });
+  const ids = [];
+  for await (const t of mail.whatsapp.iterateTemplates({ phoneNumberId: '1490469050811758' })) ids.push(t.id);
+  assert.deepEqual(ids, ['t1', 't2', 't3']);
+  assert.deepEqual(urls, ['https://mail.example.com/v1/whatsapp/templates?phoneNumberId=1490469050811758', 'https://mail.example.com/v1/whatsapp/templates?phoneNumberId=1490469050811758&after=c1']);
+  assert.deepEqual((await mail.whatsapp.listTemplates()).map((t) => t.id), ['t1', 't2']);
+});
+
+test('whatsapp.disconnect validates the id and is not retried', async () => {
+  const calls = [];
+  const mail = client(async (u, init) => { calls.push([init.method, u]); return json({ error: 'busy' }, 503, { 'retry-after': '0' }); });
+  assert.throws(() => mail.whatsapp.disconnect('../connection'), (e) => e instanceof OutboxError && /5–30 digits/.test(e.message));
+  assert.throws(() => mail.whatsapp.disconnect('123'), /5–30 digits/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(mail.whatsapp.disconnect('1490469050811758'), { status: 503 });
+  assert.deepEqual(calls, [['DELETE', 'https://mail.example.com/v1/whatsapp/connections/1490469050811758']]);
+
+  const ok = client(async () => json({ ok: true, disconnected: true, phoneNumberId: '1490469050811758' }));
+  assert.deepEqual(await ok.whatsapp.disconnect('1490469050811758'), { ok: true, disconnected: true, phoneNumberId: '1490469050811758' });
+});
+
+test('whatsapp.createTemplate sends phoneNumberId in the query and is not retried', async () => {
+  const calls = [];
+  const mail = client(async (u, init) => { calls.push([init.method, u, JSON.parse(init.body)]); return json({ error: 'busy' }, 503, { 'retry-after': '0' }); });
+  const template = { name: 'match_day', language: 'en', category: 'UTILITY', body: 'Hi {{1}}, kick-off is at 10.', examples: ['Ngozi'] };
+  await assert.rejects(mail.whatsapp.createTemplate(template, { phoneNumberId: '1490469050811758' }), { status: 503 });
+  assert.deepEqual(calls, [['POST', 'https://mail.example.com/v1/whatsapp/templates?phoneNumberId=1490469050811758', template]]);
+
+  const ok = client(async () => json({ id: '1092837465012345', status: 'PENDING', category: 'UTILITY' }, 201));
+  assert.deepEqual(await ok.whatsapp.createTemplate(template), { id: '1092837465012345', status: 'PENDING', category: 'UTILITY' });
+});
+
+test('whatsapp connection calls: get, list, connect and onboarding link', async () => {
+  const calls = [];
+  const connection = { wabaId: '102938475610293', phoneNumberId: '1490469050811758', displayPhoneNumber: '+234 803 555 0101', externalRef: 'academy_42' };
+  const mail = client(async (u, init) => {
+    calls.push([init.method, u, init.body === undefined ? undefined : JSON.parse(init.body)]);
+    if (u.endsWith('/connections')) return json({ connections: [connection] });
+    if (init.method === 'GET') return json({ connection: u.includes('9999999') ? null : connection });
+    if (init.method === 'PUT') return json({ ok: true });
+    return json({ token: 'wol_1', url: 'https://outboxstack.app/connect/whatsapp#wol_1', expiresAt: '2026-12-20T10:00:00Z' }, 201);
+  });
+  assert.deepEqual(await mail.whatsapp.getConnection({ phoneNumberId: '1490469050811758' }), connection);
+  assert.equal(await mail.whatsapp.getConnection({ phoneNumberId: '9999999' }), null);
+  assert.deepEqual(await mail.whatsapp.listConnections(), [connection]);
+  const input = { wabaId: '102938475610293', phoneNumberId: '1490469050811758', accessToken: 'EAAG-system-user-token-123' };
+  assert.deepEqual(await mail.whatsapp.connect(input), { ok: true });
+  const link = { externalRef: 'academy_42', label: 'Ikeja Stars', redirectUrl: 'https://app.example.com/done' };
+  assert.deepEqual(await mail.whatsapp.createOnboardingLink(link), { token: 'wol_1', url: 'https://outboxstack.app/connect/whatsapp#wol_1', expiresAt: '2026-12-20T10:00:00Z' });
+  assert.deepEqual(calls, [
+    ['GET', 'https://mail.example.com/v1/whatsapp/connection?phoneNumberId=1490469050811758', undefined],
+    ['GET', 'https://mail.example.com/v1/whatsapp/connection?phoneNumberId=9999999', undefined],
+    ['GET', 'https://mail.example.com/v1/whatsapp/connections', undefined],
+    ['PUT', 'https://mail.example.com/v1/whatsapp/connection', input],
+    ['POST', 'https://mail.example.com/v1/whatsapp/onboarding-links', link],
+  ]);
+});
+
+test('whatsapp.listMessages filters by number and unwraps the list', async () => {
+  let url;
+  const record = { id: ID, phone_number_id: '1490469050811758', kind: 'template', recipient: '2348035550101', template_name: 'fee_reminder', language: 'en', provider_id: 'wamid.1', status: 'read', error_code: null, created_at: '2026-12-19T10:00:00Z' };
+  const mail = client(async (u) => { url = u; return json({ messages: [record] }); });
+  assert.deepEqual(await mail.whatsapp.listMessages({ phoneNumberId: '1490469050811758' }), [record]);
+  assert.equal(url, 'https://mail.example.com/v1/whatsapp/messages?phoneNumberId=1490469050811758');
+});
+
+test('a recipient_opted_out error carries the code and the idempotency key', async () => {
+  let calls = 0;
+  const mail = client(async () => { calls++; return json({ error: 'recipient replied STOP', code: 'recipient_opted_out', request_id: 'req_wa' }, 403); });
+  await assert.rejects(mail.whatsapp.sendTemplate(TEMPLATE, { idempotencyKey: 'invoice-8231-reminder-1' }), (e) =>
+    e instanceof OutboxApiError && e.status === 403 && e.code === 'recipient_opted_out' && e.idempotencyKey === 'invoice-8231-reminder-1' && e.requestId === 'req_wa');
+  assert.equal(calls, 1);
+  const generated = client(async () => json({ error: 'stop', code: 'recipient_opted_out' }, 403));
+  await assert.rejects(generated.whatsapp.sendReply({ to: '2348035550101', text: 'hi' }), (e) => /^[0-9a-f-]{36}$/.test(e.idempotencyKey));
+});
+
+async function sign(body, secret, id, timestamp) {
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(atob(secret.replace(/^whsec_/, '')), (c) => c.charCodeAt(0)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${id}.${timestamp}.${body}`)));
+  return 'v1,' + btoa(String.fromCharCode(...mac));
+}
+
+test('verifyWebhook returns a signed whatsapp.message.received event', async () => {
+  const body = JSON.stringify({ type: 'whatsapp.message.received', created_at: '2026-12-19T10:00:00Z', data: { message_id: 'wamid.in', from: '2348035550101', profile_name: 'Ngozi', type: 'interactive', text: 'Morning', reply_id: 'wamid.out', timestamp: '1791300000', phone_number_id: '1490469050811758', waba_id: '102938475610293', external_ref: 'academy_42', interactive_type: 'button_reply', interactive_id: 'am' } });
+  const headers = { 'webhook-id': 'msg_wa1', 'webhook-timestamp': '1791300000', 'webhook-signature': await sign(body, VECTOR.secret, 'msg_wa1', '1791300000') };
+  const event = await verifyWebhook(body, headers, VECTOR.secret, { now: VECTOR.now });
+  assert.deepEqual(event, JSON.parse(body));
+  await assert.rejects(verifyWebhook(body.replace('Morning', 'Evening'), headers, VECTOR.secret, { now: VECTOR.now }), WebhookVerificationError);
+});

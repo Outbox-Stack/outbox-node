@@ -1,6 +1,6 @@
 # @getoutbox/sdk
 
-Outbox Stack SDK for server-side transactional email. Node.js 20.3+, ESM and CommonJS, zero runtime dependencies.
+Outbox Stack SDK for server-side transactional email and WhatsApp. Node.js 20.3+, ESM and CommonJS, zero runtime dependencies.
 
 ```sh
 npm install @getoutbox/sdk
@@ -108,6 +108,95 @@ await outbox.removeSuppression('ada@example.com');     // manual and unverified 
 
 Suppression calls need a **full-access** API key; sending keys get `forbidden`. Removing an `unverified` suppression also skips Amazon's check for that address from then on. Removing a bounce, complaint or unsubscribe returns `conflict`, because those protect your sender reputation and the recipient's choice. `removeSuppression` is not retried automatically: a retry after a lost response would report `not_found` for an address that was removed.
 
+## WhatsApp
+
+`outbox.whatsapp` sends WhatsApp messages from numbers connected to your workspace. It uses the same API key, retries and errors as email. Test keys and domain-restricted keys get `forbidden`.
+
+Phone numbers are in international format, digits only: `2348035550101`. When you have more than one connected number, pass `phoneNumberId` to choose one. Without it, a call with several numbers fails with `invalid_request`.
+
+### Send a template
+
+A template message is the only way to start a conversation. The template must be approved by Meta. Set `optInConfirmed: true` to confirm the person agreed to get WhatsApp messages from this business.
+
+```ts
+const { id, providerId } = await outbox.whatsapp.sendTemplate({
+  to: '2348035550101',
+  templateName: 'fee_reminder',
+  language: 'en',
+  parameters: ['Ngozi', 'Tobi', '₦45,000', 'Friday 19 December'],
+  optInConfirmed: true,
+  phoneNumberId: '1490469050811758',
+}, { idempotencyKey: `fee-reminder:${invoiceId}` });
+```
+
+The idempotency key works like email `send()`: 8–128 characters, generated when you leave it out, and a retry with the same key never sends twice. `providerId` is Meta's message id. It is absent when the key matched an earlier send. If the person replied STOP to that number, the send fails with `recipient_opted_out` (403) until they reply START.
+
+### Reply with buttons
+
+Free text, buttons and lists work only within 24 hours of the person's last message to that number. Use a template after that.
+
+```ts
+await outbox.whatsapp.sendReply({
+  to: event.data.from,
+  replyTo: event.data.message_id,
+  phoneNumberId: event.data.phone_number_id,
+  text: 'Which session do you want?',
+  buttons: [{ id: 'am', title: 'Morning' }, { id: 'pm', title: 'Evening' }],
+}, { idempotencyKey: `reply:${event.data.message_id}` });
+```
+
+Send up to 3 `buttons` or one `list` (`{ buttonText, sections: [{ title, rows: [{ id, title }] }] }`), not both. When the person taps one, you get a `whatsapp.message.received` webhook with `interactive_id` set to its `id`.
+
+### Connect a customer's number
+
+If you run a platform with many businesses, give each business an onboarding link. They connect their own number with their own Meta account.
+
+```ts
+const link = await outbox.whatsapp.createOnboardingLink({
+  externalRef: business.id,              // your own id; it comes back on webhooks
+  label: business.name,
+  redirectUrl: 'https://yourapp.com/whatsapp/connected',
+});
+// Send link.url to the business. It expires at link.expiresAt (default 60 minutes).
+```
+
+When they finish, you get a `whatsapp.connection.created` webhook:
+
+```ts
+const event = await verifyWebhook(req.body, req.headers, process.env.OUTBOX_WEBHOOK_SECRET!);
+switch (event.type) {
+  case 'whatsapp.connection.created':
+    await saveNumber(event.data.external_ref, event.data.phone_number_id, event.data.display_phone_number);
+    break;
+  case 'whatsapp.message.received':
+    await handleMessage(event.data.external_ref, event.data.from, event.data.text);
+    break;
+  case 'whatsapp.message.status':
+    await updateStatus(event.data.message_id, event.data.status); // message_id is the send's providerId
+    break;
+}
+```
+
+`listConnections()` and `getConnection({ phoneNumberId })` show what is connected. `disconnect(phoneNumberId)` removes a number. It is not retried automatically. `connect()` saves a number with a Meta system-user token you already hold; most platforms should use onboarding links instead.
+
+### Templates
+
+```ts
+for await (const t of outbox.whatsapp.iterateTemplates({ phoneNumberId })) {
+  console.log(t.name, t.language, t.status); // only APPROVED templates can be sent
+}
+
+await outbox.whatsapp.createTemplate({
+  name: 'match_day',
+  language: 'en',
+  category: 'UTILITY',
+  body: 'Hi {{1}}, kick-off is at {{2}}.',
+  examples: ['Ngozi', '10:00'],
+}, { phoneNumberId });
+```
+
+`createTemplate()` submits the template to Meta for review and returns Meta's answer, usually `{ id, status: 'PENDING', category }`. It is not retried automatically, because a retry could create it twice. `listMessages({ phoneNumberId })` returns recent outbound messages with their delivery status.
+
 ## Retries and idempotency
 
 Timeouts, network errors, 429, 5xx and 2xx responses with an unreadable body are retried up to `maxRetries` times (default 2), using `Retry-After` (seconds or an HTTP date) when the API sends it and jittered exponential backoff otherwise. 4xx errors are never retried.
@@ -132,12 +221,13 @@ try {
 }
 ```
 
-`e.idempotencyKey` is set on every error from `send()`, including the generated key when you didn't pass one; it is `null` for other calls. Branch on `e.code`; the message text may change. Common codes:
+`e.idempotencyKey` is set on every error from `send()`, `whatsapp.sendTemplate()` and `whatsapp.sendReply()`, including the generated key when you didn't pass one; it is `null` for other calls. Branch on `e.code`; the message text may change. Common codes:
 
 | Code | Status | Meaning |
 |---|---|---|
 | `invalid_request`, `invalid_address`, `invalid_attachment`, `invalid_header`, `too_many_recipients` | 400 | Fix the request. |
 | `unauthorized` / `forbidden`, `sender_domain_not_allowed` | 401 / 403 | Bad key, or a sending key used outside its scope or domain. |
+| `recipient_opted_out` | 403 | The person replied STOP to that WhatsApp number. Don't retry until they reply START. |
 | `quota_exceeded` | 402 | Monthly allowance and credits used up. |
 | `template_not_found`, `not_found` | 404 | No template, message or suppression with that id. |
 | `not_cancellable`, `conflict` | 409 | The message is already sending or finished; the suppression can't be removed. |

@@ -1,7 +1,7 @@
 {
   "name": "@getoutbox/sdk",
-  "version": "0.6.0",
-  "description": "Outbox transactional email SDK for Node.js and TypeScript",
+  "version": "0.7.0",
+  "description": "Outbox transactional email and WhatsApp SDK for Node.js and TypeScript",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -33,7 +33,7 @@
     "type": "git",
     "url": "git+https://github.com/Outbox-Stack/outbox-node.git"
   },
-  "homepage": "https://outboxstack.app/docs/#sdk",
+  "homepage": "https://outboxstack.app/docs/email#sdk",
   "bugs": {
     "url": "https://github.com/Outbox-Stack/outbox-node/issues"
   },

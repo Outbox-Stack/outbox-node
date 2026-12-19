@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- `outbox.whatsapp` covers the WhatsApp API: `sendTemplate()`, `sendReply()`, `listMessages()`, `listConnections()`, `getConnection()`, `connect()`, `disconnect()`, `createOnboardingLink()`, `createTemplate()`, `listTemplates()`, `listTemplatesPage()` and `iterateTemplates()`. They use the client's key, timeout, retries and errors.
+- `sendTemplate()` and `sendReply()` carry an idempotency key in the request body (8–128 characters), generated when you don't pass one, so retries never send twice. Errors carry it in `idempotencyKey`. `disconnect()` and `createTemplate()` are not retried automatically.
+- `optInConfirmed: true` is required on every template send. A reply takes plain text, `buttons` or a `list`, and the types reject `buttons` and `list` together.
+- `WebhookEventType` includes `whatsapp.message.received`, `whatsapp.message.status`, `whatsapp.message.echo`, `whatsapp.connection.created` and `whatsapp.connection.deleted`. `WebhookEvent` is a union keyed on `type`, so `switch (event.type)` gives each event its own `data` type.
+- `ErrorCode` includes `recipient_opted_out` (the person replied STOP), `free_campaign_limit`, `list_quality`, `method_not_allowed`, `gone`, `unsupported_media_type` and `bad_gateway`.
+
 ## 0.6.0
 
 Requires the matching API release for `message.suppressed` webhooks.

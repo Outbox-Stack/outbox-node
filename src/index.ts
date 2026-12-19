@@ -1,4 +1,4 @@
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 
 /** `ada@example.com` or `Ada Obi <ada@example.com>`. */
 export type Address = string;
@@ -151,6 +151,143 @@ export interface OutboxOptions {
 /** @deprecated Use OutboxOptions. */
 export type MailClientOptions = OutboxOptions;
 
+/** Digits only: Meta's id for one connected WhatsApp number. */
+export type WhatsAppPhoneNumberId = string;
+export interface WhatsAppConnection {
+  wabaId: string;
+  phoneNumberId: WhatsAppPhoneNumberId;
+  displayPhoneNumber: string;
+  /** Your own id for the customer that owns the number, echoed on WhatsApp webhooks. */
+  externalRef?: string;
+  label?: string;
+  /** True when the number also stays active in the WhatsApp Business app. */
+  coexistence?: boolean;
+}
+export interface WhatsAppLocation { latitude: number; longitude: number; name?: string; address?: string; }
+export interface WhatsAppTemplateMessage {
+  /** International format, digits only, e.g. `2348035550101`. */
+  to: string;
+  /** An approved template's name. */
+  templateName: string;
+  /** For example `en`, `en_US` or `pt_BR`. */
+  language: string;
+  /** You confirm the recipient agreed to receive WhatsApp messages from this business. */
+  optInConfirmed: true;
+  /** Body variables in order (`{{1}}`, `{{2}}`, …). Up to 10. */
+  parameters?: string[];
+  /** The one-time code for an AUTHENTICATION template, in place of `parameters`. */
+  code?: string;
+  /** The number to send from. Required when more than one number is connected. */
+  phoneNumberId?: WhatsAppPhoneNumberId;
+  /** Fills the map-pin header of a template created with `header: { type: 'location' }`. */
+  location?: WhatsAppLocation;
+  /** Up to 2 values, one per link button whose URL ends in `{{1}}`. Use `''` for a button without one. */
+  buttonParams?: string[];
+}
+export interface WhatsAppReplyButton { id: string; title: string; }
+export interface WhatsAppReplyList {
+  buttonText: string;
+  /** 1–10 rows in total. A title is required on each section when there is more than one. */
+  sections: { title?: string; rows: { id: string; title: string; description?: string }[] }[];
+}
+/** Plain text, or text with up to 3 `buttons` or one `list` (not both). */
+export type WhatsAppReply = {
+  /** International format, digits only. */
+  to: string;
+  /** Up to 4096 characters, or 1024 with buttons or a list. */
+  text: string;
+  /** The inbound `message_id` to quote above the reply. */
+  replyTo?: string;
+  /** The number to send from. Required when more than one number is connected. */
+  phoneNumberId?: WhatsAppPhoneNumberId;
+} & (
+  | { buttons?: never; list?: never; header?: never; footer?: never }
+  | { buttons: WhatsAppReplyButton[]; list?: never; header?: string; footer?: string }
+  | { list: WhatsAppReplyList; buttons?: never; header?: string; footer?: string }
+);
+export interface WhatsAppSendResult {
+  id: string;
+  status: string;
+  /** Meta's message id (`wamid…`), matching `message_id` in status webhooks. Absent when the idempotency key matched an earlier send. */
+  providerId?: string;
+}
+export type WhatsAppMessageStatus = 'sending' | 'accepted' | 'sent' | 'delivered' | 'read' | 'failed' | 'unknown';
+export interface WhatsAppMessageRecord {
+  id: string;
+  phone_number_id: WhatsAppPhoneNumberId;
+  /** `interactive` is a reply with buttons or a list. */
+  kind: 'template' | 'text' | 'interactive';
+  recipient: string;
+  template_name: string;
+  language: string;
+  provider_id: string | null;
+  status: WhatsAppMessageStatus;
+  error_code: string | null;
+  created_at: string;
+}
+export type WhatsAppTemplateCategory = 'UTILITY' | 'MARKETING' | 'AUTHENTICATION';
+export interface WhatsAppTemplateInput {
+  /** Lowercase letters, digits and underscores. */
+  name: string;
+  language: string;
+  category: WhatsAppTemplateCategory;
+  /** UTILITY and MARKETING only, and required there. Variables are `{{1}}`, `{{2}}`, … with no gaps. */
+  body?: string;
+  /** One sample value per body variable, in order. Required when the body has variables. */
+  examples?: string[];
+  header?: { type: 'location' };
+  /** UTILITY and MARKETING only. Up to 2. `example` is required when `url` ends in `{{1}}`. */
+  buttons?: { type: 'url'; text: string; url: string; example?: string }[];
+  /** AUTHENTICATION only. */
+  securityRecommendation?: boolean;
+  /** AUTHENTICATION only. 1–90. */
+  expiryMinutes?: number;
+}
+/** Meta's answer, passed through as is. */
+export interface WhatsAppCreatedTemplate { id?: string; status?: string; category?: string; [key: string]: unknown; }
+export interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  /** Only `APPROVED` templates can be sent. */
+  status: 'APPROVED' | 'PENDING' | 'REJECTED' | 'PAUSED' | 'DISABLED' | (string & {});
+  category: WhatsAppTemplateCategory;
+  language: string;
+  /** Header, body, footer and buttons in Meta's format. */
+  components: Record<string, unknown>[];
+}
+export interface WhatsAppTemplatePage {
+  templates: WhatsAppTemplate[];
+  /** Pass as `after` for the next page; null on the last page. */
+  next: string | null;
+}
+export interface WhatsAppConnectInput { wabaId: string; phoneNumberId: WhatsAppPhoneNumberId; accessToken: string; externalRef?: string; label?: string; }
+export interface WhatsAppOnboardingLinkOptions {
+  /** Your own id for the customer, up to 128 characters. Returned on the connection, the redirect and webhooks. */
+  externalRef?: string;
+  /** Shown to the customer on the connect page. Up to 128 characters. */
+  label?: string;
+  /** Where to send the customer afterwards. Outbox appends `waba_id`, `phone_number_id`, `display_phone_number` and `external_ref`. */
+  redirectUrl?: string;
+  /** Keep the number working in the WhatsApp Business app too. Default false. */
+  coexistence?: boolean;
+  /** 5–1440. Default 60. */
+  expiresInMinutes?: number;
+}
+export interface WhatsAppOnboardingLink { token: string; url: string; expiresAt: string; }
+export interface WhatsAppDisconnectResult { ok: true; disconnected: true; phoneNumberId: WhatsAppPhoneNumberId; }
+export interface WhatsAppSendOptions extends RequestOptions {
+  /** Same key → same message, even across retries and process restarts. 8–128 characters. Generated per call when omitted. */
+  idempotencyKey?: string;
+}
+export interface WhatsAppNumberOptions extends RequestOptions {
+  /** Which connected number. Omitted: the only connected number; an `invalid_request` error when there are several. */
+  phoneNumberId?: WhatsAppPhoneNumberId;
+}
+export interface ListWhatsAppTemplatesOptions extends WhatsAppNumberOptions {
+  /** The `next` value from a previous page. */
+  after?: string;
+}
+
 export class OutboxError extends Error {
   /** The idempotency key the failed request carried. Retry with it and the API will not send twice. */
   idempotencyKey: string | null = null;
@@ -166,7 +303,8 @@ export type ErrorCode =
   | 'payment_required' | 'quota_exceeded' | 'not_found' | 'template_not_found' | 'conflict' | 'not_cancellable' | 'payload_too_large'
   | 'unprocessable' | 'domain_not_verified' | 'invalid_sender' | 'missing_template_data' | 'sending_not_configured' | 'sending_unavailable'
   | 'sandbox_recipient_not_allowed' | 'unsupported_by_provider' | 'rate_limited' | 'sandbox_limit_reached'
-  | 'internal_error' | 'unavailable' | 'invalid_response' | (string & {});
+  | 'recipient_opted_out' | 'free_campaign_limit' | 'list_quality' | 'method_not_allowed' | 'gone' | 'unsupported_media_type'
+  | 'internal_error' | 'bad_gateway' | 'unavailable' | 'invalid_response' | (string & {});
 
 /**
  * The API answered with a non-2xx status, or (code `invalid_response`) with a 2xx whose body could not be read.
@@ -225,6 +363,12 @@ function checkIdempotencyKey(key: unknown): void {
   if (key !== undefined && (typeof key !== 'string' || !key.trim() || key.length > 200)) throw new OutboxError('idempotencyKey must contain 1–200 characters');
 }
 
+function checkWhatsAppIdempotencyKey(key: unknown): void {
+  if (key !== undefined && (typeof key !== 'string' || key.length < 8 || key.length > 128)) throw new OutboxError('idempotencyKey must contain 8–128 characters');
+}
+
+interface RequestSpec { body?: unknown; idempotencyKey?: string; keyInBody?: boolean; retryable: boolean; signal?: AbortSignal; }
+
 /**
  * Server-side Outbox client. Zero dependencies.
  * Requests that cannot cause a duplicate send are retried with backoff; see `maxRetries`.
@@ -235,6 +379,7 @@ export class Outbox {
   #fetch: typeof globalThis.fetch;
   #timeoutMs: number;
   #maxRetries: number;
+  readonly whatsapp: WhatsApp;
 
   constructor({ apiKey = env('OUTBOX_API_KEY'), baseUrl = env('OUTBOX_BASE_URL') || DEFAULT_BASE_URL, fetch: fetcher = globalThis.fetch, timeoutMs = 10000, maxRetries = 2 }: OutboxOptions = {}) {
     if (!apiKey || typeof apiKey !== 'string') throw new OutboxError('An API key is required: pass apiKey or set OUTBOX_API_KEY');
@@ -249,6 +394,7 @@ export class Outbox {
     this.#fetch = fetcher;
     this.#timeoutMs = timeoutMs;
     this.#maxRetries = maxRetries;
+    this.whatsapp = new WhatsApp((method, path, spec) => this.#request(method, path, spec));
   }
 
   /** Accepts a message into the queue. Accepted is not delivered: track it with getMessage() or webhooks. */
@@ -337,10 +483,10 @@ export class Outbox {
     return this.#request<{ removed: string }>('DELETE', '/v1/suppressions/' + encodeURIComponent(email), { retryable: false, signal });
   }
 
-  async #request<T>(method: string, path: string, { body, idempotencyKey, retryable, signal }: { body?: unknown; idempotencyKey?: string; retryable: boolean; signal?: AbortSignal }): Promise<T> {
+  async #request<T>(method: string, path: string, { body, idempotencyKey, keyInBody, retryable, signal }: RequestSpec): Promise<T> {
     const headers: Record<string, string> = { authorization: `Bearer ${this.#apiKey}`, accept: 'application/json', 'user-agent': `outbox-node/${VERSION}` };
     if (body !== undefined) headers['content-type'] = 'application/json';
-    if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
+    if (idempotencyKey && !keyInBody) headers['idempotency-key'] = idempotencyKey;
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const fail = (error: OutboxError) => {
       error.idempotencyKey = idempotencyKey ?? null;
@@ -380,6 +526,101 @@ export class Outbox {
   }
 }
 
+const PHONE_NUMBER_ID = /^[0-9]{5,30}$/;
+
+/**
+ * WhatsApp Cloud API through Outbox: `outbox.whatsapp`. Uses the client's key, timeout and retries.
+ * Test keys and domain-restricted keys get `forbidden`.
+ */
+export class WhatsApp {
+  #request: <T>(method: string, path: string, spec: RequestSpec) => Promise<T>;
+
+  /** @internal Use `outbox.whatsapp`. */
+  constructor(request: <T>(method: string, path: string, spec: RequestSpec) => Promise<T>) {
+    this.#request = request;
+  }
+
+  /**
+   * Sends an approved template. This is the only way to start a conversation.
+   * Throws `recipient_opted_out` (403) when the person replied STOP to this number; START lifts it.
+   */
+  sendTemplate(message: WhatsAppTemplateMessage, options: WhatsAppSendOptions = {}): Promise<WhatsAppSendResult> {
+    return this.#send('/v1/whatsapp/messages', message, options);
+  }
+
+  /** Sends free text, buttons or a list. Works only within 24 hours of the person's last message to that number. */
+  sendReply(reply: WhatsAppReply, options: WhatsAppSendOptions = {}): Promise<WhatsAppSendResult> {
+    return this.#send('/v1/whatsapp/replies', reply, options);
+  }
+
+  #send(path: string, message: WhatsAppTemplateMessage | WhatsAppReply, { idempotencyKey, signal }: WhatsAppSendOptions): Promise<WhatsAppSendResult> {
+    checkWhatsAppIdempotencyKey(idempotencyKey);
+    const key = idempotencyKey ?? crypto.randomUUID();
+    return this.#request<WhatsAppSendResult>('POST', path, { body: { ...message, idempotencyKey: key }, idempotencyKey: key, keyInBody: true, retryable: true, signal });
+  }
+
+  /** Recent outbound messages, newest first. */
+  async listMessages({ phoneNumberId, signal }: WhatsAppNumberOptions = {}): Promise<WhatsAppMessageRecord[]> {
+    return (await this.#request<{ messages: WhatsAppMessageRecord[] }>('GET', '/v1/whatsapp/messages' + query({ phoneNumberId }), { retryable: true, signal })).messages;
+  }
+
+  async listConnections({ signal }: RequestOptions = {}): Promise<WhatsAppConnection[]> {
+    return (await this.#request<{ connections: WhatsAppConnection[] }>('GET', '/v1/whatsapp/connections', { retryable: true, signal })).connections;
+  }
+
+  /** One connected number, or null when none matches. */
+  async getConnection({ phoneNumberId, signal }: WhatsAppNumberOptions = {}): Promise<WhatsAppConnection | null> {
+    return (await this.#request<{ connection: WhatsAppConnection | null }>('GET', '/v1/whatsapp/connection' + query({ phoneNumberId }), { retryable: true, signal })).connection;
+  }
+
+  /**
+   * Saves a number using a Meta system-user token you already hold.
+   * Most platforms should use createOnboardingLink() instead, so each customer connects their own number.
+   */
+  connect(input: WhatsAppConnectInput, { signal }: RequestOptions = {}): Promise<{ ok: true }> {
+    return this.#request<{ ok: true }>('PUT', '/v1/whatsapp/connection', { body: input, retryable: true, signal });
+  }
+
+  /** Not retried automatically: a retry after a lost response would report `not_found` for a number that was disconnected. */
+  disconnect(phoneNumberId: WhatsAppPhoneNumberId, { signal }: RequestOptions = {}): Promise<WhatsAppDisconnectResult> {
+    if (typeof phoneNumberId !== 'string' || !PHONE_NUMBER_ID.test(phoneNumberId)) throw new OutboxError('phoneNumberId must be 5–30 digits');
+    return this.#request<WhatsAppDisconnectResult>('DELETE', '/v1/whatsapp/connections/' + phoneNumberId, { retryable: false, signal });
+  }
+
+  /**
+   * A single-use link where your customer connects their own WhatsApp number with their own Meta account.
+   * When they finish you get a `whatsapp.connection.created` webhook carrying your `externalRef`.
+   */
+  createOnboardingLink(options: WhatsAppOnboardingLinkOptions = {}, { signal }: RequestOptions = {}): Promise<WhatsAppOnboardingLink> {
+    return this.#request<WhatsAppOnboardingLink>('POST', '/v1/whatsapp/onboarding-links', { body: options, retryable: true, signal });
+  }
+
+  /** Submits a template to Meta for review. Not retried automatically: Meta may create it twice or report a duplicate name. */
+  createTemplate(template: WhatsAppTemplateInput, { phoneNumberId, signal }: WhatsAppNumberOptions = {}): Promise<WhatsAppCreatedTemplate> {
+    return this.#request<WhatsAppCreatedTemplate>('POST', '/v1/whatsapp/templates' + query({ phoneNumberId }), { body: template, retryable: false, signal });
+  }
+
+  /** The first page of templates. For the rest use listTemplatesPage() or iterateTemplates(). */
+  async listTemplates(options: WhatsAppNumberOptions = {}): Promise<WhatsAppTemplate[]> {
+    return (await this.listTemplatesPage(options)).templates;
+  }
+
+  /** One page. Pass `next` back as `after` until it is null. */
+  async listTemplatesPage({ phoneNumberId, after, signal }: ListWhatsAppTemplatesOptions = {}): Promise<WhatsAppTemplatePage> {
+    const page = await this.#request<{ templates: WhatsAppTemplate[] | null; nextCursor: string }>('GET', '/v1/whatsapp/templates' + query({ phoneNumberId, after }), { retryable: true, signal });
+    return { templates: page.templates ?? [], next: page.nextCursor || null };
+  }
+
+  /** Every template, fetched a page at a time. */
+  async *iterateTemplates({ after, ...options }: ListWhatsAppTemplatesOptions = {}): AsyncGenerator<WhatsAppTemplate> {
+    do {
+      const page = await this.listTemplatesPage({ ...options, after });
+      yield* page.templates;
+      after = page.next ?? undefined;
+    } while (after);
+  }
+}
+
 function toBase64(bytes: Uint8Array): string {
   const B = (globalThis as { Buffer?: { from(b: Uint8Array): { toString(enc: string): string } } }).Buffer;
   if (B) return B.from(bytes).toString('base64');
@@ -413,7 +654,8 @@ function parseRetryAfter(value: string | null, now = Date.now()): number | null 
 
 export type WebhookEventType =
   | 'message.sent' | 'message.delivered' | 'message.bounced' | 'message.deferred' | 'message.suppressed' | 'message.complained' | 'message.failed' | 'message.opened' | 'message.clicked'
-  | 'contact.subscribed' | 'contact.unsubscribed';
+  | 'contact.subscribed' | 'contact.unsubscribed'
+  | 'whatsapp.message.received' | 'whatsapp.message.status' | 'whatsapp.message.echo' | 'whatsapp.connection.created' | 'whatsapp.connection.deleted';
 export interface MessageEventData {
   message_id: string;
   to: string;
@@ -443,9 +685,65 @@ export interface MessageEventData {
   test?: boolean;
 }
 export interface ContactEventData { contact_id: string; email: string; list_id?: string; }
+interface WhatsAppMediaFields { media_id?: string; mime_type?: string; caption?: string; filename?: string; }
+/** Someone messaged one of your connected numbers. Reply with `whatsapp.sendReply()` within 24 hours. */
+export interface WhatsAppMessageReceivedData extends WhatsAppMediaFields {
+  message_id: string;
+  /** The sender's number, digits only. */
+  from: string;
+  profile_name: string;
+  /** For example `text`, `button`, `interactive`, `image`, `document`, `audio` or `video`. */
+  type: string;
+  text: string;
+  /** The id of the message they replied to, or `''`. */
+  reply_id: string;
+  /** Unix seconds. */
+  timestamp: string;
+  phone_number_id: WhatsAppPhoneNumberId;
+  waba_id: string;
+  external_ref?: string;
+  interactive_type?: 'button_reply' | 'list_reply';
+  /** The `id` of the tapped button or list row. */
+  interactive_id?: string;
+  interactive_description?: string;
+}
+export interface WhatsAppMessageStatusData {
+  /** Meta's message id: the `providerId` of the send. */
+  message_id: string;
+  status: 'sent' | 'delivered' | 'read' | 'failed' | (string & {});
+  /** `''` when none. */
+  error_code: string;
+  waba_id: string;
+  phone_number_id: WhatsAppPhoneNumberId;
+  recipient: string;
+  /** Unix seconds. */
+  timestamp: string;
+  external_ref?: string;
+}
+/** The business replied from the WhatsApp Business app on a coexistence number. */
+export interface WhatsAppMessageEchoData extends WhatsAppMediaFields {
+  message_id: string;
+  from: string;
+  to: string;
+  type: string;
+  text: string;
+  /** Unix seconds. */
+  timestamp: string;
+  phone_number_id: WhatsAppPhoneNumberId;
+  waba_id: string;
+  external_ref?: string;
+}
+export interface WhatsAppConnectionCreatedData { waba_id: string; phone_number_id: WhatsAppPhoneNumberId; display_phone_number: string; external_ref: string; label: string; coexistence: boolean; }
+export interface WhatsAppConnectionDeletedData { waba_id: string; phone_number_id: WhatsAppPhoneNumberId; external_ref: string; }
+/** Narrow on `type` to get the matching `data`. */
 export type WebhookEvent =
-  | { type: Exclude<WebhookEventType, 'contact.subscribed' | 'contact.unsubscribed'>; created_at: string; data: MessageEventData }
-  | { type: 'contact.subscribed' | 'contact.unsubscribed'; created_at: string; data: ContactEventData };
+  | { type: Extract<WebhookEventType, `message.${string}`>; created_at: string; data: MessageEventData }
+  | { type: 'contact.subscribed' | 'contact.unsubscribed'; created_at: string; data: ContactEventData }
+  | { type: 'whatsapp.message.received'; created_at: string; data: WhatsAppMessageReceivedData }
+  | { type: 'whatsapp.message.status'; created_at: string; data: WhatsAppMessageStatusData }
+  | { type: 'whatsapp.message.echo'; created_at: string; data: WhatsAppMessageEchoData }
+  | { type: 'whatsapp.connection.created'; created_at: string; data: WhatsAppConnectionCreatedData }
+  | { type: 'whatsapp.connection.deleted'; created_at: string; data: WhatsAppConnectionDeletedData };
 
 export class WebhookVerificationError extends OutboxError {
   constructor(message: string) {
