@@ -366,3 +366,12 @@ test('verifyWebhook returns a signed whatsapp.message.received event', async () 
   assert.deepEqual(event, JSON.parse(body));
   await assert.rejects(verifyWebhook(body.replace('Morning', 'Evening'), headers, VECTOR.secret, { now: VECTOR.now }), WebhookVerificationError);
 });
+
+test('verifyWebhook returns a signed email.received event', async () => {
+  const body = '{"type":"email.received","created_at":"2026-12-24T10:00:00Z","data":{"inbound_id":"0b7c2f0e-6a57-4a2e-9a43-1d0f1f6f8a11","received_at":"2026-12-24T10:00:00Z","from":{"address":"ada@example.com","name":"Ada"},"to":["r-abc@reply.example.com"],"cc":[],"reply_to":[],"subject":"Re: Invoice 104","text":"Paid today.","html":"","headers":[{"name":"From","value":"Ada \\u003cada@example.com\\u003e"},{"name":"To","value":"r-abc@reply.example.com"},{"name":"Subject","value":"Re: Invoice 104"},{"name":"Message-Id","value":"\\u003cm2@example.com\\u003e"},{"name":"In-Reply-To","value":"\\u003cm1@example.com\\u003e"},{"name":"References","value":"\\u003cm1@example.com\\u003e"},{"name":"Content-Type","value":"multipart/mixed; boundary=b"}],"header_message_id":"\\u003cm2@example.com\\u003e","in_reply_to":"\\u003cm1@example.com\\u003e","references":["\\u003cm1@example.com\\u003e"],"auto_reply":{"detected":false},"verdicts":{"spam":"PASS","virus":"PASS","spf":"PASS","dkim":"GRAY","dmarc":""},"attachments":[{"filename":"receipt.pdf","content_type":"application/pdf","size":3}],"truncated":false}}';
+  const headers = { 'webhook-id': 'msg_in1', 'webhook-timestamp': '1791300000', 'webhook-signature': await sign(body, VECTOR.secret, 'msg_in1', '1791300000') };
+  const event = await verifyWebhook(body, headers, VECTOR.secret, { now: VECTOR.now });
+  assert.equal(event.type, 'email.received');
+  assert.deepEqual([event.data.from, event.data.to, event.data.auto_reply, event.data.header_message_id], [{ address: 'ada@example.com', name: 'Ada' }, ['r-abc@reply.example.com'], { detected: false }, '<m2@example.com>']);
+  assert.deepEqual(event.data.attachments, [{ filename: 'receipt.pdf', content_type: 'application/pdf', size: 3 }]);
+});

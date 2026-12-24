@@ -260,6 +260,30 @@ app.post('/hooks/outbox', express.raw({ type: 'application/json' }), async (req,
 
 Signatures follow Standard Webhooks; timestamps older than 5 minutes are rejected.
 
+### Incoming email
+
+`email.received` carries the mail that arrived on your receiving hostname. Give each conversation its own reply address (such as `r-abc123@reply.example.com`) and read the token back from `to`:
+
+```ts
+// An event holds up to 256 KB each of text and HTML, more than the 100 KB Express accepts by default.
+app.post('/hooks/inbound', express.raw({ type: 'application/json', limit: '5mb' }), async (req, res) => {
+  try {
+    const event = await verifyWebhook(req.body, req.headers, process.env.OUTBOX_WEBHOOK_SECRET!);
+    // Never answer an auto-reply or a bounce, or two systems can mail each other forever.
+    if (event.type === 'email.received' && !event.data.auto_reply.detected) {
+      const token = event.data.to[0]?.split('@')[0];
+      await saveReply(token, event.data.from.address, event.data.text);
+    }
+    res.sendStatus(200);
+  } catch (e) {
+    if (e instanceof WebhookVerificationError) return res.sendStatus(400);
+    throw e;
+  }
+});
+```
+
+Anyone can write to your hostname, so check that the token exists. `data.html` is exactly what the sender wrote: sanitize it before you show it.
+
 ## Options
 
 ```ts

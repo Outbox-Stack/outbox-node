@@ -1,4 +1,4 @@
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 
 /** `ada@example.com` or `Ada Obi <ada@example.com>`. */
 export type Address = string;
@@ -655,6 +655,7 @@ function parseRetryAfter(value: string | null, now = Date.now()): number | null 
 export type WebhookEventType =
   | 'message.sent' | 'message.delivered' | 'message.bounced' | 'message.deferred' | 'message.suppressed' | 'message.complained' | 'message.failed' | 'message.opened' | 'message.clicked'
   | 'contact.subscribed' | 'contact.unsubscribed'
+  | 'email.received'
   | 'whatsapp.message.received' | 'whatsapp.message.status' | 'whatsapp.message.echo' | 'whatsapp.connection.created' | 'whatsapp.connection.deleted';
 export interface MessageEventData {
   message_id: string;
@@ -685,6 +686,38 @@ export interface MessageEventData {
   test?: boolean;
 }
 export interface ContactEventData { contact_id: string; email: string; list_id?: string; }
+/** An SES check. `''` or null when there is none. */
+export type EmailVerdict = 'PASS' | 'FAIL' | 'GRAY' | 'PROCESSING_FAILED' | '' | (string & {}) | null;
+/** Mail arrived on one of your receiving hostnames. */
+export interface EmailReceivedData {
+  inbound_id: string;
+  received_at: string;
+  from: { address: string; name: string };
+  /** Only the recipients on your receiving hostname. Match your reply token here. */
+  to: string[];
+  cc: string[];
+  reply_to: string[];
+  subject: string;
+  /** Up to 256 KB. `''` when the mail has only HTML. */
+  text: string;
+  /** Up to 256 KB, exactly as the sender wrote it. Sanitize it before you show it. */
+  html: string;
+  headers: { name: string; value: string }[];
+  /** The sender's Message-ID header, with angle brackets. */
+  header_message_id: string;
+  in_reply_to: string;
+  references: string[];
+  /** Skip your auto-responses when `detected` is true, to avoid mail loops. */
+  auto_reply: {
+    detected: boolean;
+    reason?: 'auto_submitted' | 'x_autoreply' | 'ms_auto_response' | 'precedence' | 'bounce' | 'mailing_list' | (string & {});
+  };
+  verdicts: { spam: EmailVerdict; virus: EmailVerdict; spf: EmailVerdict; dkim: EmailVerdict; dmarc: EmailVerdict };
+  /** Metadata only. Attachment contents are never forwarded. */
+  attachments: { filename: string; content_type: string; size: number }[];
+  /** A body was cut at 256 KB, or the mail was too large or unreadable and no body is included. */
+  truncated: boolean;
+}
 interface WhatsAppMediaFields { media_id?: string; mime_type?: string; caption?: string; filename?: string; }
 /** Someone messaged one of your connected numbers. Reply with `whatsapp.sendReply()` within 24 hours. */
 export interface WhatsAppMessageReceivedData extends WhatsAppMediaFields {
@@ -739,6 +772,7 @@ export interface WhatsAppConnectionDeletedData { waba_id: string; phone_number_i
 export type WebhookEvent =
   | { type: Extract<WebhookEventType, `message.${string}`>; created_at: string; data: MessageEventData }
   | { type: 'contact.subscribed' | 'contact.unsubscribed'; created_at: string; data: ContactEventData }
+  | { type: 'email.received'; created_at: string; data: EmailReceivedData }
   | { type: 'whatsapp.message.received'; created_at: string; data: WhatsAppMessageReceivedData }
   | { type: 'whatsapp.message.status'; created_at: string; data: WhatsAppMessageStatusData }
   | { type: 'whatsapp.message.echo'; created_at: string; data: WhatsAppMessageEchoData }
