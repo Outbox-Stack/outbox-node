@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- `WebhookEventType` includes `email.received` (mail arrived on one of your receiving hostnames). Narrowing `WebhookEvent` on it gives `EmailReceivedData`. New exported types `EmailReceivedData` and `EmailVerdict`.
+- If you `switch` over `event.type` and check that every case is handled, add `email.received`.
+
 ## 0.7.0
 
 - `outbox.whatsapp` covers the WhatsApp API: `sendTemplate()`, `sendReply()`, `listMessages()`, `listConnections()`, `getConnection()`, `connect()`, `disconnect()`, `createOnboardingLink()`, `createTemplate()`, `listTemplates()`, `listTemplatesPage()` and `iterateTemplates()`. They use the client's key, timeout, retries and errors.

@@ -35,6 +35,12 @@ export function problemCode(m: MessageDetail): string | undefined {
 export function suppressedReason(e: WebhookEvent): string | undefined {
   return e.type === 'message.suppressed' ? `${e.data.reason}: ${e.data.description}` : undefined;
 }
+export function replyToken(e: WebhookEvent): string | undefined {
+  if (e.type !== 'email.received' || e.data.auto_reply.detected) return undefined;
+  // @ts-expect-error `to` is a list here, not the single address of a message event
+  const single: string = e.data.to;
+  return `${e.data.to[0].split('@')[0]} ${e.data.from.address} ${e.data.verdicts.dmarc} ${e.data.attachments[0]?.size}`;
+}
 // @ts-expect-error stream is transactional or marketing
 export const badStream = outbox.listMessages({ stream: 'promo' });
 
