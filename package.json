@@ -42,14 +42,12 @@
     "registry": "https://registry.npmjs.org/"
   },
   "scripts": {
-    "build": "node init && node scripts/build.mjs",
+    "build": "node scripts/build.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
     "prepack": "npm run build"
   },
   "devDependencies": {
-    "dotenv": "^8.2.0",
     "esbuild": "^0.28.2",
-    "node-fetch": "^3.3.2",
     "typescript": "^7.0.2"
   }
 }
